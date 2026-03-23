@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Magic Story Maker</title>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: #0f0c29; font-family: 'Segoe UI', sans-serif; }
+    input, button { font-family: inherit; }
+    input::placeholder { color: rgba(255,255,255,0.3); }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="text/babel" data-presets="react">
+    // ── Config ─────────────────────────────────────────────────────────────
+    // Replace with your Railway proxy URL once deployed
+    const PROXY_URL = "https://YOUR-PROXY-URL.up.railway.app/gemini";
+
+    const callGemini = async (prompt) => {
+      const res = await fetch(PROXY_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt }),
+      });
+      const data = await res.json();
+      if (data.error) throw new Error(data.error);
+      return data.text || "";
+    };
+
+    // ── Storage (localStorage since this is standalone) ────────────────────
+    const storage = {
+      get: (key) => { try { const v = localStorage.getItem(key); return v ? { value: v } : null; } catch { return null; } },
+      set: (key, value) => { try { localStorage.setItem(key, value); return true; } catch { return false; } },
+      del: (key) => { try { localStorage.removeItem(key); } catch {} },
+    };
+
+    const { useState, useEffect, useRef, useMemo } = React;
+
+    const QUESTIONS = [
+      { id:"name", label:"What's your name?", placeholder:"e.g. Sophie", emoji:"👧" },
+      { id:"hero", label:"Who is the hero of your story?", placeholder:"e.g. a brave rabbit", emoji:"🦸" },
+      { id:"place", label:"Where does the story happen?", placeholder:"e.g. a candy forest", emoji:"🏰" },
+      { id:"friend", label:"Who is the hero's best friend?", placeholder:"e.g. a talking cat", emoji:"🐾" },
+      { id:"problem", label:"What problem needs to be solved?", placeholder:"e.g. a missing treasure", emoji:"🔍" },
+      { id:"magic", label:"What magical item or power helps?", placeholder:"e.g. a glowing wand", emoji:"✨" },
+    ];
+
+    const PERSONALITY_OPTIONS = [
+      { val:"brave", label:"🦁 Brave & Bold" },
+      { val:"funny", label:"😂 Funny & Silly" },
+      { val:"clever", label:"🧠 Clever & Sneaky" },
+      { val:"kind", label:"💖 Kind & Gentle" },
+    ];
+
+    const CH_EMOJIS = ["🌅","⚔️","🌟","🎉"];
+    const CH_TITLES = ["The Adventure Begins","The Great Challenge","The Magic Awakens","A Happy Ending"];
+
+    const CHAPTER_THEMES = [
+      { bg:"135deg,#0f0c29 0%,#1a1a5e 50%,#24243e 100%", accent:"#a78bfa", glow:"#7c3aed", particle:"#c4b5fd" },
+      { bg:"135deg,#2d0000 0%,#7f1d1d 50%,#1c0a0a 100%", accent:"#fca5a5", glow:"#ef4444", particle:"#fecaca" },
+      { bg:"135deg,#0a1628 0%,#1e3a5f 50%,#0a2a3a 100%", accent:"#7dd3fc", glow:"#0ea5e9", particle:"#bae6fd" },
+      { bg:"135deg,#021a0e 0%,#065f46 50%,#0f172a 100%", accent:"#6ee7b7", glow:"#10b981", particle:"#a7f3d0" },
+    ];
+
+    const STICKERS = ["⭐","🌈","🦄","🔥","💎","🏅","🎖️","👑"];
+    const BOOK_COLORS = ["#7c3aed","#db2777","#0ea5e9","#10b981","#f59e0b","#ef4444","#8b5cf6","#06b6d4"];
+
+    const AI_EXPLAINERS = [
+      "The AI read your answers and imagined a brand-new world — just like a human author, but in seconds!",
+      "For this chapter, the AI had to create tension — a challenge your hero must face.",
+      "Here the AI used a storytelling trick called a 'turning point' — where the magic item becomes the key.",
+      "The AI wrapped up all the story threads and made sure everyone got a happy ending!",
+    ];
+
+    const HERO_BASE = {
+      brave:  { label:"🦁 Brave & Bold",   color:"#7c3aed", high:["power","power","power","magic"],           low:["funny"] },
+      funny:  { label:"😂 Funny & Silly",   color:"#f59e0b", high:["funny","funny","funny","friendship"],      low:["power"] },
+      clever: { label:"🧠 Clever & Sneaky", color:"#06b6d4", high:["magic","magic","clever","power"],          low:["friendship"] },
+      kind:   { label:"💖 Kind & Gentle",   color:"#ec4899", high:["friendship","friendship","magic"],         low:["power","funny"] },
+    };
+
+    const STARS_BG = Array.from({ length:40 }, (_,i) => ({
+      id:i, top:Math.random()*100, left:Math.random()*100,
+      size:Math.random()*7+3, delay:Math.random()*5, dur:2+Math.random()*3,
+    }));
+
+    const NEBULAS = Array.from({ length:5 }, (_,i) => ({
+      id:i, top:Math.random()*100, left:Math.random()*100,
+      size:Math.random()*300+150, hue:Math.random()*360, delay:Math.random()*4,
+    }));
+
+    const randBetween = (a,b) => Math.floor(Math.random()*(b-a+1))+a;
+
+    function generateStats(trait) {
+      const base = HERO_BASE[trait] || HERO_BASE.brave;
+      const stats = { power:randBetween(30,60), magic:randBetween(30,60), friendship:randBetween(30,60), funny:randBetween(30,60) };
+      base.high?.forEach(k => { stats[k] = Math.min(99, stats[k]+randBetween(25,40)); });
+      base.low?.forEach(k  => { stats[k] = Math.max(10, stats[k]-randBetween(15,25)); });
+      return stats;
+    }
+
+    function FloatingParticles({ color }) {
+      const pts = useRef(Array.from({ length:18 }, (_,i) => ({
+        id:i, x:Math.random()*100, size:Math.random()*6+3,
+        dur:3+Math.random()*4, delay:Math.random()*5, drift:(Math.random()-0.5)*60,
+      }))).current;
+      return (
+        <div style={{ position:"absolute", inset:0, pointerEvents:"none", overflow:"hidden", zIndex:1 }}>
+          {pts.map(p => <div key={p.id} style={{ position:"absolute", bottom:"-10px", left:`${p.x}%`, width:p.size, height:p.size, borderRadius:"50%", background:color, opacity:0.35, animation:`particleRise ${p.dur}s ease-in infinite`, animationDelay:`${p.delay}s`, "--drift":`${p.drift}px` }}/>)}
+        </div>
+      );
+    }
+
+    function HeroSprite({ trait, animate, scale=1 }) {
+      const colors = { brave:"#7c3aed", funny:"#f59e0b", clever:"#06b6d4", kind:"#ec4899" };
+      const c = colors[trait] || "#7c3aed";
+      const [frame, setFrame] = useState(0);
+      useEffect(() => {
+        if (!animate) return;
+        const iv = setInterval(() => setFrame(f => (f+1)%4), 180);
+        return () => clearInterval(iv);
+      }, [animate]);
+      const bodyY=[0,-4,0,4][frame], armL=[-25,15,-25,15][frame], armR=[25,-15,25,-15][frame];
+      return (
+        <g transform={`scale(${scale})`}>
+          <g transform={`translate(0,${bodyY})`}>
+            {trait==="brave"  && <ellipse cx="0" cy="16" rx="12" ry="16" fill={c} opacity="0.4"/>}
+            {trait==="clever" && <circle cx="8" cy="-16" r="6" fill="#fde68a" opacity="0.7"/>}
+            <rect x="-11" y="4" width="22" height="24" rx="7" fill={c}/>
+            <rect x="-11" y="4" width="22" height="10" rx="7" fill={`${c}cc`}/>
+            <circle cx="0" cy="-1" r="14" fill="#fde68a"/>
+            <circle cx="-5" cy="-2" r="3" fill="#1e1b4b"/>
+            <circle cx="5"  cy="-2" r="3" fill="#1e1b4b"/>
+            <circle cx="-4" cy="-3" r="1.2" fill="white"/>
+            <circle cx="6"  cy="-3" r="1.2" fill="white"/>
+            {trait==="funny"
+              ? <path d="M -6 6 Q 0 12 6 6" stroke="#1e1b4b" strokeWidth="2" fill="none" strokeLinecap="round"/>
+              : <path d="M -4 6 Q 0 9 4 6"  stroke="#1e1b4b" strokeWidth="2" fill="none" strokeLinecap="round"/>}
+            {trait==="kind" && <path d="M -3 -10 Q 0 -14 3 -10" stroke="#f9a8d4" strokeWidth="2" fill="none"/>}
+            <rect x="-22" y="6" width="11" height="6" rx="3" fill={c} transform={`rotate(${armL},-16,9)`}/>
+            <rect x="11"  y="6" width="11" height="6" rx="3" fill={c} transform={`rotate(${armR},16,9)`}/>
+            <rect x="-9" y="26" width="8" height="14" rx="4" fill={c} opacity="0.85"/>
+            <rect x="1"  y="26" width="8" height="14" rx="4" fill={c} opacity="0.85"/>
+            <rect x="-9" y="36" width="8" height="5"  rx="2" fill={`${c}99`}/>
+            <rect x="1"  y="36" width="8" height="5"  rx="2" fill={`${c}99`}/>
+          </g>
+        </g>
+      );
+    }
+
+    function TypewriterText({ text, speed=13, onDone }) {
+      const [out, setOut] = useState("");
+      const [cur, setCur] = useState(true);
+      const [done, setDone] = useState(false);
+      const idx = useRef(0);
+      useEffect(() => {
+        setOut(""); idx.current=0; setDone(false);
+        const iv = setInterval(() => {
+          if (idx.current < text.length) { setOut(text.slice(0, idx.current+1)); idx.current++; }
+          else { clearInterval(iv); setDone(true); onDone?.(); }
+        }, speed);
+        return () => clearInterval(iv);
+      }, [text]);
+      useEffect(() => { const iv = setInterval(() => setCur(c => !c), 480); return () => clearInterval(iv); }, []);
+      return <span>{out}{!done && <span style={{ opacity:cur?1:0, color:"#a78bfa", fontWeight:900 }}>▋</span>}</span>;
+    }
+
+    function StarRating({ value, onChange }) {
+      const [hover, setHover] = useState(0);
+      return (
+        <div style={{ display:"flex", gap:"8px", justifyContent:"center", margin:"8px 0" }}>
+          {[1,2,3,4,5].map(n => (
+            <span key={n} onClick={() => onChange(n)} onMouseEnter={() => setHover(n)} onMouseLeave={() => setHover(0)}
+              style={{ fontSize:36, cursor:"pointer", transition:"transform .15s", transform:(hover||value)>=n?"scale(1.3) rotate(-5deg)":"scale(1)", filter:(hover||value)>=n?"brightness(1) drop-shadow(0 0 8px #fbbf24)":"brightness(0.3)" }}>⭐</span>
+          ))}
+        </div>
+      );
+    }
+
+    function Modal({ onClose, children, maxW="520px", accent="#a78bfa" }) {
+      return (
+        <div style={{ position:"fixed", inset:0, background:"rgba(0,0,0,0.85)", zIndex:300, display:"flex", alignItems:"center", justifyContent:"center", padding:"16px", backdropFilter:"blur(4px)" }}>
+          <div style={{ background:"linear-gradient(135deg,#1a1040,#0f172a)", borderRadius:24, border:`1.5px solid ${accent}55`, padding:"32px", maxWidth:maxW, width:"100%", boxShadow:`0 30px 80px rgba(0,0,0,.9)`, color:"white", maxHeight:"88vh", overflowY:"auto", animation:"popIn .35s cubic-bezier(0.34,1.56,0.64,1)" }}>
+            {children}
+          </div>
+        </div>
+      );
+    }
+
+    function ModalHeader({ title, onClose }) {
+      return (
+        <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:16 }}>
+          <h2 style={{ margin:0, fontSize:22, fontWeight:900, color:"#e9d5ff" }}>{title}</h2>
+          <button onClick={onClose} style={{ background:"rgba(255,255,255,0.08)", border:"1px solid rgba(255,255,255,0.15)", color:"white", borderRadius:"50%", width:36, height:36, cursor:"pointer", fontSize:16, fontWeight:700 }}>✕</button>
+        </div>
+      );
+    }
+
+    function CharacterCard({ answers, onContinue }) {
+      const trait = answers.trait || "brave";
+      const base = HERO_BASE[trait] || HERO_BASE.brave;
+      const stats = useMemo(() => generateStats(trait), [trait]);
+      const bars = [
+        { label:"⚔️ Power",      key:"power",      val:stats.power },
+        { label:"✨ Magic",       key:"magic",       val:stats.magic },
+        { label:"💖 Friendship", key:"friendship", val:stats.friendship },
+        { label:"😂 Funny",      key:"funny",       val:stats.funny },
+      ];
+      const [revealed, setRevealed] = useState(false);
+      const [activeBar, setActiveBar] = useState(-1);
+      useEffect(() => { const t = setTimeout(() => setRevealed(true), 300); return () => clearTimeout(t); }, []);
+      useEffect(() => {
+        if (!revealed) return;
+        let i=0; const iv = setInterval(() => { setActiveBar(i); i++; if (i>=bars.length) clearInterval(iv); }, 200);
+        return () => clearInterval(iv);
+      }, [revealed]);
+      const getRank = v => v>=85?"S":v>=70?"A":v>=55?"B":v>=40?"C":"D";
+      const rankColor = r => ({S:"#fde68a",A:"#a78bfa",B:"#6ee7b7",C:"#7dd3fc",D:"#fca5a5"}[r]);
+      return (
+        <div style={{ flex:1, display:"flex", flexDirection:"column" }}>
+          <div style={{ textAlign:"center", marginBottom:16 }}>
+            <div style={{ fontSize:13, fontWeight:800, color:"#a78bfa", marginBottom:12, letterSpacing:3, textTransform:"uppercase" }}>✦ Hero Card ✦</div>
+            <svg width="140" height="140" viewBox="-70 -70 140 140">
+              <defs><radialGradient id="hglow"><stop offset="0%" stopColor={base.color} stopOpacity="0.5"/><stop offset="100%" stopColor={base.color} stopOpacity="0"/></radialGradient></defs>
+              <circle cx="0" cy="0" r="68" fill="url(#hglow)"/>
+              <circle cx="0" cy="0" r="58" fill={`${base.color}22`} stroke={base.color} strokeWidth="2.5" strokeDasharray="8 4"/>
+              <HeroSprite trait={trait} animate={true} scale={1.5}/>
+            </svg>
+            <div style={{ fontSize:28, fontWeight:900, color:"#e9d5ff", marginBottom:4 }}>{answers.hero||"Your Hero"}</div>
+            <div style={{ fontSize:16, color:base.color, fontWeight:700 }}>{base.label}</div>
+          </div>
+          <div style={{ display:"flex", flexDirection:"column", gap:12, marginBottom:16, flex:1 }}>
+            {bars.map((b,i) => {
+              const rank=getRank(b.val);
+              return (
+                <div key={i} style={{ opacity:activeBar>=i?1:0, transform:activeBar>=i?"scale(1)":"scale(0.9)", transition:"all .3s" }}>
+                  <div style={{ display:"flex", justifyContent:"space-between", marginBottom:4 }}>
+                    <span style={{ fontSize:14, color:"#c4b5fd", fontWeight:700 }}>{b.label}</span>
+                    <div style={{ display:"flex", gap:8, alignItems:"center" }}>
+                      <span style={{ fontSize:12, color:"#94a3b8" }}>{b.val}</span>
+                      <span style={{ fontSize:12, fontWeight:900, color:rankColor(rank), background:`${rankColor(rank)}22`, borderRadius:6, padding:"1px 7px", border:`1px solid ${rankColor(rank)}55` }}>{rank}</span>
+                    </div>
+                  </div>
+                  <div style={{ height:10, background:"rgba(255,255,255,0.07)", borderRadius:99, overflow:"hidden" }}>
+                    <div style={{ height:"100%", borderRadius:99, width:revealed?`${b.val}%`:"0%", background:`linear-gradient(90deg,${base.color},#db2777)`, transition:`width ${0.5+i*0.15}s cubic-bezier(0.34,1.56,0.64,1)` }}/>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div style={{ background:"rgba(255,255,255,0.05)", borderRadius:16, padding:"16px", marginBottom:16, border:`1px solid ${base.color}33`, fontSize:14, color:"#c4b5fd", lineHeight:1.8 }}>
+            <strong style={{ color:"#e9d5ff" }}>Setting:</strong> {answers.place}<br/>
+            <strong style={{ color:"#e9d5ff" }}>Sidekick:</strong> {answers.friend}<br/>
+            <strong style={{ color:"#e9d5ff" }}>Magic:</strong> {answers.magic}
+          </div>
+          <button onClick={onContinue} style={{ width:"100%", padding:18, fontSize:18, fontWeight:800, background:`linear-gradient(135deg,${base.color},#db2777)`, color:"white", border:"none", borderRadius:14, cursor:"pointer" }}>✨ Start the Story!</button>
+        </div>
+      );
+    }
+
+    function CoverPage({ title, answers, onStart }) {
+      const trait = answers.trait || "brave";
+      const tc = HERO_BASE[trait]?.color || "#7c3aed";
+      return (
+        <div style={{ textAlign:"center", display:"flex", flexDirection:"column", height:"100%" }}>
+          <div style={{ background:`linear-gradient(160deg,${tc}44,rgba(0,0,0,0.4))`, border:`2px solid ${tc}88`, borderRadius:22, padding:32, marginBottom:16, flex:1, display:"flex", flexDirection:"column", justifyContent:"center", position:"relative", overflow:"hidden" }}>
+            <div style={{ fontSize:13, letterSpacing:4, color:"#a78bfa", marginBottom:16, textTransform:"uppercase", fontWeight:700 }}>✦ A Magical Story ✦</div>
+            <div style={{ fontSize:36, fontWeight:900, color:"#e9d5ff", lineHeight:1.15, marginBottom:20 }}>{title}</div>
+            <svg width="130" height="130" viewBox="-70 -70 140 140" style={{ display:"block", margin:"0 auto 16px" }}>
+              <defs><radialGradient id="covglow"><stop offset="0%" stopColor={tc} stopOpacity="0.6"/><stop offset="100%" stopColor={tc} stopOpacity="0"/></radialGradient></defs>
+              <circle cx="0" cy="0" r="68" fill="url(#covglow)"/>
+              <circle cx="0" cy="0" r="56" fill={`${tc}22`} stroke={`${tc}99`} strokeWidth="1.5"/>
+              <HeroSprite trait={trait} animate={true} scale={1.5}/>
+            </svg>
+            <div style={{ fontSize:18, color:"#c4b5fd", marginBottom:8 }}>Starring <strong style={{ color:"#f9a8d4" }}>{answers.hero}</strong></div>
+            <div style={{ fontSize:15, color:"#a78bfa" }}>& their friend <strong style={{ color:"#6ee7b7" }}>{answers.friend}</strong></div>
+          </div>
+          <div style={{ fontSize:12, color:"#475569", marginBottom:12 }}>Written just for <strong style={{ color:"#c4b5fd" }}>{answers.name}</strong> by AI ✨</div>
+          <button onClick={onStart} style={{ width:"100%", padding:18, fontSize:18, fontWeight:800, background:`linear-gradient(135deg,${tc},#db2777)`, color:"white", border:"none", borderRadius:14, cursor:"pointer" }}>📖 Begin Reading →</button>
+        </div>
+      );
+    }
+
+    function Confetti({ active }) {
+      const pieces = useRef(Array.from({ length:80 }, (_,i) => ({
+        id:i, x:Math.random()*100, delay:Math.random()*1.4,
+        color:["#a78bfa","#f472b6","#34d399","#fbbf24","#60a5fa","#f87171"][i%6],
+        size:Math.random()*10+5, drift:(Math.random()-0.5)*100,
+      }))).current;
+      if (!active) return null;
+      return (
+        <div style={{ position:"fixed", inset:0, pointerEvents:"none", zIndex:999, overflow:"hidden" }}>
+          {pieces.map(p => <div key={p.id} style={{ position:"absolute", top:"-15px", left:`${p.x}%`, width:p.size, height:p.size, background:p.color, borderRadius:p.id%2===0?"50%":"2px", animation:"confettiFall 2.8s ease-in forwards", animationDelay:`${p.delay}s`, "--drift":`${p.drift}px` }}/>)}
+        </div>
+      );
+    }
+
+    function ChapterIllustration({ idx, answers, visible, animHero }) {
+      const trait = answers.trait || "brave";
+      if (!visible) return null;
+      const scenes = [
+        <svg key="c1" viewBox="0 0 400 200" style={{ width:"100%", borderRadius:14, display:"block" }}>
+          <defs>
+            <linearGradient id="sk1" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#0a0520"/><stop offset="100%" stopColor="#4c1d95"/></linearGradient>
+            <radialGradient id="su1" cx="50%" cy="55%" r="45%"><stop offset="0%" stopColor="#fde68a"/><stop offset="100%" stopColor="#f59e0b" stopOpacity="0"/></radialGradient>
+          </defs>
+          <rect width="400" height="200" fill="url(#sk1)"/>
+          <circle cx="200" cy="105" r="65" fill="url(#su1)"/>
+          <circle cx="200" cy="105" r="36" fill="#fde68a"/>
+          <circle cx="200" cy="105" r="28" fill="#fbbf24"/>
+          <g transform="translate(200,148)"><HeroSprite trait={trait} animate={animHero} scale={0.85}/></g>
+          <rect x="8" y="8" width="160" height="26" rx="13" fill="rgba(0,0,0,0.55)"/>
+          <text x="88" y="25" textAnchor="middle" fill="#c4b5fd" fontSize="12" fontFamily="sans-serif" fontWeight="bold">{(answers.place||"Magic Land").slice(0,24)}</text>
+        </svg>,
+        <svg key="c2" viewBox="0 0 400 200" style={{ width:"100%", borderRadius:14, display:"block" }}>
+          <defs><linearGradient id="sk2" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#1c0505"/><stop offset="100%" stopColor="#450a0a"/></linearGradient></defs>
+          <rect width="400" height="200" fill="url(#sk2)"/>
+          <rect x="0" y="170" width="400" height="30" fill="#0c0000"/>
+          <polyline points="205,5 190,55 208,55 194,95" stroke="#fbbf24" strokeWidth="3.5" fill="none" strokeLinecap="round"/>
+          <circle cx="150" cy="130" r="5" fill="#ef4444"/>
+          <circle cx="170" cy="130" r="5" fill="#dc2626"/>
+          <g transform="translate(285,140)"><HeroSprite trait={trait} animate={animHero} scale={0.85}/></g>
+          <text x="200" y="196" textAnchor="middle" fill="#fca5a5" fontSize="12" fontFamily="sans-serif" fontWeight="bold">{(answers.problem||"The Challenge").slice(0,30)}</text>
+        </svg>,
+        <svg key="c3" viewBox="0 0 400 200" style={{ width:"100%", borderRadius:14, display:"block" }}>
+          <defs>
+            <radialGradient id="gl3" cx="50%" cy="45%" r="55%"><stop offset="0%" stopColor="#c4b5fd" stopOpacity="0.9"/><stop offset="100%" stopColor="#1e1b4b" stopOpacity="0"/></radialGradient>
+            <linearGradient id="sk3" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#030012"/><stop offset="100%" stopColor="#1e1b4b"/></linearGradient>
+          </defs>
+          <rect width="400" height="200" fill="url(#sk3)"/>
+          <ellipse cx="200" cy="90" rx="150" ry="100" fill="url(#gl3)"/>
+          <line x1="152" y1="150" x2="228" y2="72" stroke="#fde68a" strokeWidth="5" strokeLinecap="round"/>
+          <circle cx="228" cy="72" r="12" fill="#fde68a"/>
+          <circle cx="228" cy="72" r="7" fill="white"/>
+          <g transform="translate(145,152)"><HeroSprite trait={trait} animate={animHero} scale={0.85}/></g>
+          <text x="200" y="195" textAnchor="middle" fill="#c4b5fd" fontSize="12" fontFamily="sans-serif" fontWeight="bold">The {(answers.magic||"Magic").slice(0,22)} glows!</text>
+        </svg>,
+        <svg key="c4" viewBox="0 0 400 200" style={{ width:"100%", borderRadius:14, display:"block" }}>
+          <defs>
+            <linearGradient id="sk4" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#0c4a6e"/><stop offset="100%" stopColor="#38bdf8"/></linearGradient>
+          </defs>
+          <rect width="400" height="200" fill="url(#sk4)"/>
+          <circle cx="340" cy="42" r="32" fill="#fde68a"/>
+          <circle cx="340" cy="42" r="26" fill="#fbbf24"/>
+          <ellipse cx="200" cy="195" rx="240" ry="42" fill="#22c55e"/>
+          <rect x="0" y="180" width="400" height="25" fill="#16a34a"/>
+          <g transform="translate(172,148)"><HeroSprite trait={trait} animate={animHero} scale={0.85}/></g>
+          <text x="200" y="196" textAnchor="middle" fill="white" fontSize="12" fontFamily="sans-serif" fontWeight="bold">Hooray for {(answers.hero||"our hero").slice(0,20)}!</text>
+        </svg>,
+      ];
+      return (
+        <div style={{ marginBottom:12, borderRadius:16, overflow:"hidden", border:"1.5px solid rgba(255,255,255,0.15)" }}>
+          {scenes[idx]}
+        </div>
+      );
+    }
+
+    function AskAIPanel({ answers, storyTitle, chapterText, chapterIdx, onClose }) {
+      const [q, setQ] = useState("");
+      const [msgs, setMsgs] = useState([]);
+      const [loading, setLoading] = useState(false);
+      const bottomRef = useRef(null);
+      useEffect(() => bottomRef.current?.scrollIntoView({ behavior:"smooth" }), [msgs]);
+      const send = async () => {
+        if (!q.trim()||loading) return;
+        const uMsg=q.trim(); setQ("");
+        setMsgs(m => [...m, { role:"user", text:uMsg }]);
+        setLoading(true);
+        const prompt = `You are a fun storyteller inside "${storyTitle}" about ${answers.hero} in ${answers.place}. A child asks: "${uMsg}" Answer in character — fun, magical, ages 5-9, max 3 sentences, use emojis!`;
+        const reply = await callGemini(prompt).catch(() => "Oops! The magic fizzled. Try again! ✨");
+        setMsgs(m => [...m, { role:"ai", text:reply }]);
+        setLoading(false);
+      };
+      return (
+        <Modal onClose={onClose} maxW="560px">
+          <ModalHeader title="💬 Ask the Story AI!" onClose={onClose}/>
+          <div style={{ display:"flex", flexDirection:"column", gap:10, marginBottom:12, minHeight:120, maxHeight:280, overflowY:"auto" }}>
+            {msgs.length===0 && <div style={{ textAlign:"center", padding:24, color:"rgba(255,255,255,0.3)" }}><div style={{ fontSize:40, marginBottom:8 }}>🤖</div>Try: "What does the castle look like?"</div>}
+            {msgs.map((m,i) => (
+              <div key={i} style={{ display:"flex", justifyContent:m.role==="user"?"flex-end":"flex-start" }}>
+                <div style={{ maxWidth:"82%", padding:"10px 14px", borderRadius:m.role==="user"?"16px 16px 4px 16px":"16px 16px 16px 4px", background:m.role==="user"?"linear-gradient(135deg,#7c3aed,#db2777)":"rgba(255,255,255,0.08)", fontSize:15, color:"white" }}>
+                  {m.role==="ai" && <span style={{ fontSize:11, color:"#a78bfa", fontWeight:700, display:"block", marginBottom:3 }}>🤖 Story AI</span>}
+                  {m.text}
+                </div>
+              </div>
+            ))}
+            {loading && <div style={{ display:"flex", gap:6, padding:"8px 12px", background:"rgba(255,255,255,0.07)", borderRadius:16, width:"fit-content" }}>{[0,1,2].map(i => <div key={i} style={{ width:9, height:9, borderRadius:"50%", background:"#a78bfa", animation:"pulse 1s ease-in-out infinite", animationDelay:`${i*0.2}s` }}/>)}</div>}
+            <div ref={bottomRef}/>
+          </div>
+          <div style={{ display:"flex", gap:8 }}>
+            <input value={q} onChange={e => setQ(e.target.value)} onKeyDown={e => e.key==="Enter"&&send()} placeholder="Ask the AI anything…" autoFocus style={{ flex:1, padding:"12px 16px", fontSize:15, background:"rgba(255,255,255,0.08)", color:"white", border:"1.5px solid rgba(255,255,255,0.18)", borderRadius:14 }}/>
+            <button onClick={send} disabled={!q.trim()||loading} style={{ padding:"12px 18px", fontSize:18, background:q.trim()?"linear-gradient(135deg,#7c3aed,#db2777)":"rgba(255,255,255,0.08)", color:"white", border:"none", borderRadius:14, cursor:q.trim()?"pointer":"not-allowed", fontWeight:800 }}>→</button>
+          </div>
+        </Modal>
+      );
+    }
+
+    function TwistPanel({ onTwist, onClose, loading }) {
+      const twists = [
+        { icon:"👻", label:"A spooky ghost appears!" },
+        { icon:"🌪️", label:"A magical storm hits!" },
+        { icon:"🤝", label:"The villain becomes a friend!" },
+        { icon:"🪄", label:"The magic goes wrong!" },
+        { icon:"🚀", label:"They get teleported away!" },
+        { icon:"🐉", label:"A dragon shows up!" },
+      ];
+      return (
+        <Modal onClose={onClose}>
+          <ModalHeader title="🌀 Add a Story Twist!" onClose={onClose}/>
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, marginBottom:12 }}>
+            {twists.map((tw,i) => (
+              <button key={i} onClick={() => !loading&&onTwist(tw.label)} disabled={loading} style={{ padding:"14px 12px", fontSize:15, fontWeight:700, borderRadius:14, border:"1.5px solid rgba(167,139,250,0.2)", background:"rgba(255,255,255,0.05)", color:"white", cursor:loading?"not-allowed":"pointer", textAlign:"left", opacity:loading?0.5:1 }}>{tw.icon} {tw.label}</button>
+            ))}
+          </div>
+          {loading && <div style={{ textAlign:"center", padding:16 }}><p style={{ color:"#a78bfa" }}>AI is rewriting… 🪄</p></div>}
+        </Modal>
+      );
+    }
+
+    function RewritePanel({ chapterIdx, onRewrite, onClose, loading }) {
+      const styles = [
+        { icon:"😂", label:"Make it funnier!" }, { icon:"😱", label:"Make it scarier!" },
+        { icon:"⚡", label:"Make it shorter!" }, { icon:"📜", label:"Make it longer!" },
+        { icon:"🎵", label:"Make it rhyme!" },  { icon:"🤫", label:"Add a secret!" },
+      ];
+      return (
+        <Modal onClose={onClose}>
+          <ModalHeader title="🔄 Rewrite This Chapter!" onClose={onClose}/>
+          <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:10, marginBottom:12 }}>
+            {styles.map((s,i) => (
+              <button key={i} onClick={() => !loading&&onRewrite(s.label)} disabled={loading} style={{ padding:"14px 12px", fontSize:15, fontWeight:700, borderRadius:14, border:"1.5px solid rgba(14,165,233,0.2)", background:"rgba(255,255,255,0.05)", color:"white", cursor:loading?"not-allowed":"pointer", textAlign:"left", opacity:loading?0.5:1 }}>{s.icon} {s.label}</button>
+            ))}
+          </div>
+          {loading && <div style={{ textAlign:"center", padding:16 }}><p style={{ color:"#7dd3fc" }}>Rewriting chapter {chapterIdx+1}… ✍️</p></div>}
+        </Modal>
+      );
+    }
+
+    function BookShelf({ stories, onLoad, onDelete, onClose }) {
+      return (
+        <Modal onClose={onClose} maxW="600px">
+          <ModalHeader title="📚 My Story Shelf" onClose={onClose}/>
+          {stories.length===0
+            ? <div style={{ textAlign:"center", padding:40, color:"#a78bfa" }}><div style={{ fontSize:48, marginBottom:12 }}>📭</div><p>No saved stories yet!</p></div>
+            : <div style={{ display:"flex", flexDirection:"column", gap:10 }}>
+                {stories.map(s => (
+                  <div key={s.id} style={{ background:"rgba(255,255,255,0.05)", borderRadius:14, padding:"14px 18px", border:"1px solid rgba(255,255,255,0.08)", display:"flex", justifyContent:"space-between", alignItems:"center", gap:10 }}>
+                    <div style={{ flex:1, minWidth:0 }}>
+                      <div style={{ fontWeight:800, color:"#c4b5fd", fontSize:16, overflow:"hidden", textOverflow:"ellipsis", whiteSpace:"nowrap", marginBottom:3 }}>{s.title}</div>
+                      <div style={{ fontSize:13, color:"#a78bfa" }}>{s.answers?.name} · {new Date(s.savedAt).toLocaleDateString()}{s.rating>0&&<span style={{ marginLeft:8 }}>{Array(s.rating).fill("⭐").join("")}</span>}</div>
+                    </div>
+                    <div style={{ display:"flex", gap:6 }}>
+                      <button onClick={() => onLoad(s)} style={{ background:"linear-gradient(135deg,#7c3aed,#db2777)", border:"none", color:"white", borderRadius:10, padding:"8px 14px", fontWeight:700, cursor:"pointer" }}>Read</button>
+                      <button onClick={() => onDelete(s.id)} style={{ background:"rgba(239,68,68,0.12)", border:"1px solid rgba(239,68,68,0.3)", color:"#fca5a5", borderRadius:10, padding:"8px 12px", cursor:"pointer" }}>🗑</button>
+                    </div>
+                  </div>
+                ))}
+              </div>}
+        </Modal>
+      );
+    }
+
+    // ── Main App ────────────────────────────────────────────────────────────
+    function App() {
+      const [step, setStep] = useState(0);
+      const [answers, setAnswers] = useState({});
+      const [current, setCurrent] = useState("");
+      const [quizAnswer, setQuiz] = useState("");
+      const [chapters, setChapters] = useState([]);
+      const [activeChapter, setActive] = useState(0);
+      const [genChapter, setGen] = useState(-1);
+      const [doneTyping, setDone] = useState([]);
+      const [storyTitle, setTitle] = useState("");
+      const [savedStories, setSaved] = useState([]);
+      const [theme, setTheme] = useState(0);
+      const [rating, setRating] = useState(0);
+      const [sticker, setSticker] = useState("");
+      const [justSaved, setJustSaved] = useState(false);
+      const [error, setError] = useState("");
+      const [confetti, setConfetti] = useState(false);
+      const [rewL, setRewL] = useState(false);
+      const [twistL, setTwistL] = useState(false);
+      const [showShelf, setShowShelf] = useState(false);
+      const [showAsk, setShowAsk] = useState(false);
+      const [showTwist, setShowTwist] = useState(false);
+      const [showRew, setShowRew] = useState(false);
+      const inputRef = useRef(null);
+      const pendingRef = useRef([]);
+      const totalQ = QUESTIONS.length;
+      const allDone = genChapter===-1 && chapters.length===4 && doneTyping.length===4;
+      const t = CHAPTER_THEMES[theme];
+      const isStory = step===8;
+      const isFlow = typeof step==="number" && step>=1 && step<=totalQ;
+
+      useEffect(() => {
+        const r = storage.get("magic_stories_v3");
+        if (r?.value) try { setSaved(JSON.parse(r.value)); } catch {}
+      }, []);
+
+      useEffect(() => { if (isFlow) inputRef.current?.focus(); }, [step]);
+      useEffect(() => { if (isStory) setTheme(activeChapter); }, [activeChapter, isStory]);
+      useEffect(() => { if (allDone) { setConfetti(true); setTimeout(() => setConfetti(false), 3500); } }, [allDone]);
+
+      const persist = (list) => storage.set("magic_stories_v3", JSON.stringify(list));
+
+      const advanceQ = () => {
+        if (!current.trim()) return;
+        const newA = { ...answers, [QUESTIONS[step-1].id]: current.trim() };
+        setAnswers(newA); setCurrent("");
+        if (step < totalQ) setStep(s => s+1); else setStep(6.5);
+      };
+
+      const advanceQuiz = () => {
+        if (!quizAnswer) return;
+        setAnswers(a => ({ ...a, trait:quizAnswer }));
+        setStep(6.8);
+      };
+
+      const startGenerating = async (data) => {
+        setError(""); setChapters([]); setDone([]); setActive(0);
+        setRating(0); setSticker(""); setJustSaved(false);
+        setStep(7);
+        const traitDesc = { brave:"courageous and bold", funny:"hilarious and silly", clever:"smart and sneaky", kind:"gentle and loving" }[data.trait] || "heroic";
+        const prompt = `You are a magical children's story author. Write a story for ${data.name}. Hero: ${data.hero} (${traitDesc}). Setting: ${data.place}. Friend: ${data.friend}. Problem: ${data.problem}. Magic: ${data.magic}. Write EXACTLY 4 chapters, ages 5–9, ~60 words each. Respond ONLY in JSON (no markdown): {"title":"...","chapters":[{"text":"..."},{"text":"..."},{"text":"..."},{"text":"..."}]}`;
+        let raw = "";
+        try { raw = await callGemini(prompt); } catch (e) { setError(`❌ ${e.message}`); return; }
+        if (!raw) { setError("❌ Empty response from AI."); return; }
+        try {
+          const parsed = JSON.parse(raw.replace(/```json|```/g,"").trim());
+          setTitle(parsed.title || "Your Magical Story");
+          pendingRef.current = parsed.chapters || [];
+          setStep(6.9);
+        } catch { setError(`❌ Could not parse story. Got: ${raw.slice(0,100)}`); }
+      };
+
+      const beginReading = () => { setStep(8); setGen(0); setChapters([pendingRef.current[0].text]); };
+      const handleTypingDone = (idx) => { setDone(p => p.includes(idx)?p:[...p,idx]); setGen(-1); };
+      const handleNextChapter = () => {
+        const next = activeChapter+1;
+        if (next>=pendingRef.current.length||!doneTyping.includes(activeChapter)) return;
+        setActive(next); setGen(next);
+        setChapters(p => { const u=[...p]; u[next]=pendingRef.current[next].text; return u; });
+      };
+
+      const handleTwist = async (label) => {
+        setTwistL(true);
+        const ni = Math.min(activeChapter+1,3);
+        const prompt = `Rewrite chapter ${ni+1} of "${storyTitle}" about ${answers.hero}. Add twist: "${label}" Fun, ages 5-9, ~60 words. Reply with ONLY the chapter text.`;
+        try {
+          const txt = await callGemini(prompt);
+          pendingRef.current = pendingRef.current.map((c,i) => i===ni?{text:txt}:c);
+          setChapters(p => { const u=[...p]; if(u[ni]) u[ni]=txt; return u; });
+          setDone(p => p.filter(i => i!==ni));
+        } catch {}
+        setTwistL(false); setShowTwist(false);
+      };
+
+      const handleRewrite = async (label) => {
+        setRewL(true);
+        const prompt = `Rewrite chapter ${activeChapter+1} of "${storyTitle}" about ${answers.hero}. Original: "${chapters[activeChapter]}" Style: "${label}" Ages 5-9, ~60 words. Reply with ONLY the new chapter text.`;
+        try {
+          const newText = await callGemini(prompt);
+          pendingRef.current = pendingRef.current.map((c,i) => i===activeChapter?{text:newText}:c);
+          setChapters(p => { const u=[...p]; u[activeChapter]=newText; return u; });
+          setDone(p => p.filter(i => i!==activeChapter));
+          setGen(activeChapter);
+        } catch {}
+        setRewL(false); setShowRew(false);
+      };
+
+      const handleSave = () => {
+        const s = { id:Date.now(), title:storyTitle, answers, chapters, rating, savedAt:new Date().toISOString() };
+        const updated = [s, ...savedStories].slice(0,20);
+        setSaved(updated); persist(updated);
+        setJustSaved(true); setTimeout(() => setJustSaved(false), 2500);
+        if (rating>0) setSticker(STICKERS[Math.floor(Math.random()*STICKERS.length)]);
+      };
+
+      const handleDelete = (id) => { const u=savedStories.filter(s => s.id!==id); setSaved(u); persist(u); };
+
+      const loadStory = (s) => {
+        setTitle(s.title); setAnswers(s.answers); setChapters(s.chapters);
+        setDone([0,1,2,3]); setActive(0); setGen(-1); setRating(s.rating||0);
+        setStep(8); setShowShelf(false);
+        pendingRef.current = s.chapters.map(t => ({ text:t }));
+      };
+
+      const restart = () => {
+        setStep(0); setAnswers({}); setCurrent(""); setQuiz(""); setChapters([]);
+        setActive(0); setGen(-1); setDone([]); setTitle(""); setRating(0);
+        setSticker(""); setJustSaved(false); setError(""); setTheme(0);
+        pendingRef.current = [];
+      };
+
+      const alreadySaved = savedStories.some(s => s.title===storyTitle&&s.answers?.name===answers?.name);
+      const answersWT = { ...answers, trait:quizAnswer||answers.trait };
+      const aBtn = (bg, border) => ({ flex:1, padding:"10px 8px", fontSize:13, fontWeight:700, background:bg, color:"white", border, borderRadius:11, cursor:"pointer" });
+
+      return (
+        <div style={{ minHeight:"100vh", background:`linear-gradient(${t.bg})`, transition:"background 1.2s ease", fontFamily:"'Segoe UI',sans-serif", position:"relative", overflow:"hidden", display:"flex", alignItems:isStory?"flex-start":"center", justifyContent:"center", padding:isStory?"12px":"20px", boxSizing:"border-box" }}>
+          <style>{`
+            @keyframes twinkle{0%,100%{opacity:.08;transform:scale(1)}50%{opacity:.95;transform:scale(1.5)}}
+            @keyframes float{0%,100%{transform:translateY(0)}50%{transform:translateY(-14px)}}
+            @keyframes fadeSlide{from{opacity:0;transform:translateY(22px)}to{opacity:1;transform:translateY(0)}}
+            @keyframes popIn{0%{opacity:0;transform:scale(0.85)}60%{transform:scale(1.04)}100%{opacity:1;transform:scale(1)}}
+            @keyframes spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}
+            @keyframes pulse{0%,100%{opacity:.4;transform:scale(1)}50%{opacity:1;transform:scale(1.15)}}
+            @keyframes shimmer{0%{background-position:-200% 0}100%{background-position:200% 0}}
+            @keyframes stickerPop{0%{transform:scale(0) rotate(-30deg);opacity:0}60%{transform:scale(1.4)}100%{transform:scale(1);opacity:1}}
+            @keyframes confettiFall{0%{transform:translateY(0) translateX(0) rotate(0deg);opacity:1}100%{transform:translateY(115vh) translateX(var(--drift,0px)) rotate(720deg);opacity:0}}
+            @keyframes particleRise{0%{opacity:0.5}100%{transform:translateY(-100vh) translateX(var(--drift,0px));opacity:0}}
+            @keyframes nebulaPulse{0%,100%{opacity:0.04}50%{opacity:0.09}}
+            .ai-badge{background:linear-gradient(90deg,#7c3aed,#db2777,#7c3aed);background-size:200% 100%;animation:shimmer 2s linear infinite;border-radius:99px;padding:4px 14px;font-size:12px;font-weight:800;color:white;display:inline-block}
+            input:focus{outline:none;border-color:#a78bfa !important;box-shadow:0 0 0 4px rgba(167,139,250,.25)}
+            button:hover{filter:brightness(1.15)}
+          `}</style>
+
+          {NEBULAS.map(n => <div key={n.id} style={{ position:"absolute", top:`${n.top}%`, left:`${n.left}%`, width:n.size, height:n.size, borderRadius:"50%", background:`radial-gradient(circle, hsl(${n.hue},70%,60%) 0%, transparent 70%)`, filter:"blur(60px)", animation:`nebulaPulse ${4+n.delay}s ease-in-out infinite`, pointerEvents:"none", transform:"translate(-50%,-50%)" }}/>)}
+          {STARS_BG.map(s => <div key={s.id} style={{ position:"absolute", top:`${s.top}%`, left:`${s.left}%`, width:s.size, height:s.size, borderRadius:"50%", background:"white", animation:`twinkle ${s.dur}s ease-in-out infinite`, animationDelay:`${s.delay}s`, pointerEvents:"none" }}/>)}
+          {isStory && <FloatingParticles color={t.particle}/>}
+          <Confetti active={confetti}/>
+
+          {showShelf && <BookShelf stories={savedStories} onLoad={loadStory} onDelete={handleDelete} onClose={() => setShowShelf(false)}/>}
+          {showAsk   && <AskAIPanel answers={answers} storyTitle={storyTitle} chapterText={chapters[activeChapter]} chapterIdx={activeChapter} onClose={() => setShowAsk(false)}/>}
+          {showTwist && <TwistPanel onTwist={handleTwist} onClose={() => setShowTwist(false)} loading={twistL}/>}
+          {showRew   && <RewritePanel chapterIdx={activeChapter} onRewrite={handleRewrite} onClose={() => setShowRew(false)} loading={rewL}/>}
+
+          <div style={{ background:"rgba(8,4,24,0.65)", backdropFilter:"blur(32px)", borderRadius:24, border:`1.5px solid ${t.accent}55`, padding:isStory?"16px 20px":"40px 44px", width:isStory?"100%":"min(94vw,620px)", maxWidth:isStory?"100%":"620px", boxShadow:`0 30px 80px rgba(0,0,0,.8)`, color:"white", position:"relative", zIndex:10, display:"flex", flexDirection:"column", minHeight:isStory?"calc(100vh - 24px)":"auto" }}>
+
+            {/* Top bar */}
+            {step!==7 && step!==6.8 && step!==6.9 && (
+              <div style={{ display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:step===0?0:20, gap:10, flexShrink:0 }}>
+                <span className="ai-badge">✦ Powered by AI</span>
+                <button onClick={() => setShowShelf(true)} style={{ background:"rgba(255,255,255,0.06)", border:"1px solid rgba(255,255,255,0.14)", color:"white", borderRadius:11, padding:"8px 14px", fontSize:13, fontWeight:700, cursor:"pointer", display:"flex", alignItems:"center", gap:6 }}>
+                  📚 Shelf {savedStories.length>0 && <span style={{ background:"#db2777", borderRadius:"50%", width:20, height:20, fontSize:11, fontWeight:900, display:"flex", alignItems:"center", justifyContent:"center" }}>{savedStories.length}</span>}
+                </button>
+              </div>
+            )}
+
+            {/* WELCOME */}
+            {step===0 && (
+              <div style={{ textAlign:"center", paddingTop:16, flex:1, display:"flex", flexDirection:"column", justifyContent:"center" }}>
+                <div style={{ fontSize:90, animation:"float 3.5s ease-in-out infinite", lineHeight:1, marginBottom:20 }}>🌟</div>
+                <h1 style={{ fontSize:48, fontWeight:900, margin:"0 0 12px", background:"linear-gradient(135deg,#c4b5fd,#f9a8d4,#6ee7b7)", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent" }}>Magic Story Maker</h1>
+                <p style={{ color:"#c4b5fd", fontSize:20, marginBottom:36, lineHeight:1.7 }}>Answer questions, design your hero,<br/>and watch AI create an <strong style={{ color:"#f9a8d4" }}>illustrated story</strong> just for you! 🪄</p>
+                <button onClick={() => setStep(1)} style={{ background:`linear-gradient(135deg,${t.glow},#db2777)`, color:"white", border:"none", borderRadius:50, padding:"18px 48px", fontSize:22, fontWeight:800, cursor:"pointer", boxShadow:`0 0 30px ${t.glow}66`, margin:"0 auto" }}>Let's Begin! 🚀</button>
+              </div>
+            )}
+
+            {/* QUESTIONS */}
+            {isFlow && (
+              <div style={{ flex:1, display:"flex", flexDirection:"column", justifyContent:"center" }}>
+                <div style={{ marginBottom:28 }}>
+                  <div style={{ display:"flex", justifyContent:"space-between", marginBottom:10, fontSize:15, color:"#c4b5fd", fontWeight:600 }}>
+                    <span>Question {step} of {totalQ}</span>
+                    <span style={{ color:t.accent }}>{Math.round((step/totalQ)*100)}%</span>
+                  </div>
+                  <div style={{ height:12, background:"rgba(255,255,255,0.06)", borderRadius:99, overflow:"hidden" }}>
+                    <div style={{ height:"100%", borderRadius:99, width:`${(step/totalQ)*100}%`, background:`linear-gradient(90deg,${t.glow},#db2777)`, transition:"width .5s cubic-bezier(0.34,1.56,0.64,1)" }}/>
+                  </div>
+                </div>
+                <div style={{ fontSize:80, textAlign:"center", marginBottom:20, animation:"float 4s ease-in-out infinite" }}>{QUESTIONS[step-1].emoji}</div>
+                <label style={{ display:"block", fontSize:28, fontWeight:800, marginBottom:20, color:"#e9d5ff", textAlign:"center" }}>{QUESTIONS[step-1].label}</label>
+                <input ref={inputRef} value={current} onChange={e => setCurrent(e.target.value)} onKeyDown={e => e.key==="Enter"&&advanceQ()} placeholder={QUESTIONS[step-1].placeholder}
+                  style={{ width:"100%", padding:"20px 22px", fontSize:20, background:"rgba(255,255,255,0.07)", color:"white", border:`2px solid ${current?t.accent:"rgba(255,255,255,0.14)"}`, borderRadius:16, marginBottom:24, transition:"border-color .3s" }}/>
+                <div style={{ display:"flex", gap:14 }}>
+                  {step>1 && <button onClick={() => { setStep(s=>s-1); setCurrent(answers[QUESTIONS[step-2].id]||""); }} style={{ flex:1, padding:18, fontSize:16, fontWeight:600, background:"rgba(255,255,255,0.07)", color:"white", border:"1.5px solid rgba(255,255,255,0.16)", borderRadius:14, cursor:"pointer" }}>← Back</button>}
+                  <button onClick={advanceQ} disabled={!current.trim()} style={{ flex:2, padding:18, fontSize:18, fontWeight:800, background:current.trim()?`linear-gradient(135deg,${t.glow},#db2777)`:"rgba(255,255,255,0.07)", color:"white", border:"none", borderRadius:14, cursor:current.trim()?"pointer":"not-allowed" }}>
+                    {step===totalQ?"Next: Design Your Hero! →":"Next →"}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* PERSONALITY */}
+            {step===6.5 && (
+              <div style={{ animation:"popIn .5s ease", flex:1, display:"flex", flexDirection:"column", justifyContent:"center" }}>
+                <div style={{ fontSize:80, textAlign:"center", marginBottom:16, animation:"float 4s ease-in-out infinite" }}>🧠</div>
+                <h2 style={{ textAlign:"center", fontSize:32, fontWeight:900, color:"#e9d5ff", margin:"0 0 10px" }}>Design Your Hero!</h2>
+                <p style={{ textAlign:"center", color:"#a78bfa", fontSize:18, marginBottom:28 }}>What kind of hero is <strong style={{ color:"#f9a8d4" }}>{answers.hero}</strong>?</p>
+                <div style={{ display:"grid", gridTemplateColumns:"1fr 1fr", gap:16, marginBottom:28, flex:1 }}>
+                  {PERSONALITY_OPTIONS.map(o => (
+                    <button key={o.val} onClick={() => setQuiz(o.val)} style={{ padding:"32px 20px", fontSize:20, fontWeight:700, borderRadius:18, border:"2px solid", borderColor:quizAnswer===o.val?t.accent:"rgba(255,255,255,0.12)", background:quizAnswer===o.val?`${t.glow}44`:"rgba(255,255,255,0.05)", color:"white", cursor:"pointer", boxShadow:quizAnswer===o.val?`0 0 30px ${t.glow}88`:"" }}>{o.label}</button>
+                  ))}
+                </div>
+                <div style={{ display:"flex", gap:14 }}>
+                  <button onClick={() => setStep(totalQ)} style={{ flex:1, padding:18, fontSize:16, fontWeight:600, background:"rgba(255,255,255,0.07)", color:"white", border:"1.5px solid rgba(255,255,255,0.16)", borderRadius:14, cursor:"pointer" }}>← Back</button>
+                  <button onClick={advanceQuiz} disabled={!quizAnswer} style={{ flex:2, padding:18, fontSize:18, fontWeight:800, background:quizAnswer?`linear-gradient(135deg,${t.glow},#db2777)`:"rgba(255,255,255,0.07)", color:"white", border:"none", borderRadius:14, cursor:quizAnswer?"pointer":"not-allowed" }}>See My Hero Card! →</button>
+                </div>
+              </div>
+            )}
+
+            {step===6.8 && <CharacterCard answers={answersWT} onContinue={() => startGenerating(answersWT)}/>}
+            {step===6.9 && <CoverPage title={storyTitle} answers={answersWT} onStart={beginReading}/>}
+
+            {/* GENERATING */}
+            {step===7 && (
+              <div style={{ textAlign:"center", flex:1, display:"flex", flexDirection:"column", alignItems:"center", justifyContent:"center" }}>
+                <div style={{ fontSize:90, animation:"spin 1.8s linear infinite", display:"inline-block", marginBottom:24 }}>🤖</div>
+                <h2 style={{ color:"#e9d5ff", fontSize:32, fontWeight:800, marginBottom:8 }}>AI is writing your story…</h2>
+                <p style={{ color:"#a78bfa", fontSize:18, marginTop:0 }}>Cooking up chapters, magic & cover art! ✨</p>
+                {error && (
+                  <div style={{ marginTop:20, background:"rgba(239,68,68,0.15)", border:"1.5px solid #ef4444", borderRadius:14, padding:"16px 24px", maxWidth:440, textAlign:"left" }}>
+                    <p style={{ color:"#fca5a5", margin:"0 0 10px", fontWeight:800 }}>Something went wrong:</p>
+                    <p style={{ color:"#fca5a5", margin:"0 0 12px", fontSize:14, wordBreak:"break-all" }}>{error}</p>
+                    <button onClick={restart} style={{ background:"#ef4444", color:"white", border:"none", borderRadius:10, padding:"8px 20px", fontWeight:800, cursor:"pointer" }}>← Start Over</button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* STORY */}
+            {step===8 && (
+              <div style={{ display:"flex", flexDirection:"column", flex:1, minHeight:0 }}>
+                <div style={{ textAlign:"center", marginBottom:12, flexShrink:0 }}>
+                  <div style={{ fontSize:36, marginBottom:4 }}>📖</div>
+                  <h2 style={{ fontSize:24, fontWeight:900, margin:"0 0 4px", background:`linear-gradient(90deg,${t.accent},#f9a8d4,${t.accent})`, backgroundSize:"200% 200%", animation:"shimmer 4s linear infinite", WebkitBackgroundClip:"text", WebkitTextFillColor:"transparent" }}>{storyTitle}</h2>
+                  <p style={{ color:"#a78bfa", fontSize:13, margin:0 }}>For <strong style={{ color:"#f9a8d4" }}>{answers.name}</strong> 🌟</p>
+                </div>
+
+                <div style={{ display:"flex", gap:6, marginBottom:12, flexShrink:0, overflowX:"auto" }}>
+                  {CH_TITLES.map((_,i) => {
+                    const avail=i<=activeChapter, isAct=activeChapter===i, isGen=genChapter===i;
+                    return (
+                      <button key={i} onClick={() => avail&&setActive(i)} style={{ flex:"0 0 auto", padding:"8px 14px", borderRadius:11, border:`1.5px solid ${isAct?t.glow+"88":"rgba(255,255,255,0.1)"}`, cursor:avail?"pointer":"not-allowed", background:isAct?`linear-gradient(135deg,${t.glow},#db2777)`:"rgba(255,255,255,0.06)", color:avail?"white":"rgba(255,255,255,0.18)", fontWeight:700, fontSize:13, whiteSpace:"nowrap" }}>
+                        {CH_EMOJIS[i]} {isGen?<span style={{ animation:"pulse .7s ease-in-out infinite", display:"inline-block" }}>Writing…</span>:`Ch.${i+1}`}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <ChapterIllustration idx={activeChapter} answers={answers} visible={!!chapters[activeChapter]} animHero={genChapter===activeChapter||doneTyping.includes(activeChapter)}/>
+
+                <div style={{ background:"rgba(255,255,255,0.04)", borderRadius:18, padding:"24px 28px", flex:1, minHeight:160, overflowY:"auto", border:`1.5px solid ${t.accent}44`, marginBottom:12 }}>
+                  <div style={{ display:"flex", alignItems:"center", gap:10, marginBottom:14 }}>
+                    <span style={{ fontSize:20 }}>{CH_EMOJIS[activeChapter]}</span>
+                    <span style={{ fontWeight:800, color:t.accent, fontSize:16 }}>{CH_TITLES[activeChapter]}</span>
+                    {genChapter===activeChapter && <span className="ai-badge" style={{ marginLeft:"auto" }}>✦ AI Writing</span>}
+                    {doneTyping.includes(activeChapter) && <span style={{ marginLeft:"auto", fontSize:13, color:"#6ee7b7", fontWeight:800 }}>✓ Done</span>}
+                  </div>
+                  <div style={{ lineHeight:2, fontSize:20, color:"#f0e8ff" }}>
+                    {chapters[activeChapter]!==undefined
+                      ? doneTyping.includes(activeChapter)
+                        ? chapters[activeChapter]
+                        : <TypewriterText key={`${activeChapter}-${chapters[activeChapter]?.slice(0,10)}`} text={chapters[activeChapter]} speed={13} onDone={() => handleTypingDone(activeChapter)}/>
+                      : <span style={{ color:"rgba(255,255,255,0.2)", fontStyle:"italic" }}>Coming soon… 🌙</span>}
+                  </div>
+                </div>
+
+                {doneTyping.includes(activeChapter) && (
+                  <div style={{ display:"flex", gap:8, marginBottom:10, flexShrink:0, flexWrap:"wrap" }}>
+                    <button onClick={() => setShowAsk(true)}  style={aBtn("rgba(99,102,241,0.15)","1px solid rgba(99,102,241,0.3)")}>💬 Ask the AI</button>
+                    <button onClick={() => setShowRew(true)}  style={aBtn("rgba(14,165,233,0.15)","1px solid rgba(14,165,233,0.3)")}>🔄 Rewrite it</button>
+                    {activeChapter<3 && <button onClick={() => setShowTwist(true)} style={aBtn("rgba(219,39,119,0.15)","1px solid rgba(219,39,119,0.3)")}>🌀 Add twist</button>}
+                  </div>
+                )}
+
+                <div style={{ display:"flex", gap:10, alignItems:"center", marginBottom:10, flexShrink:0 }}>
+                  <button onClick={() => setActive(a => Math.max(0,a-1))} disabled={activeChapter===0} style={{ padding:"12px 20px", fontSize:20, fontWeight:700, background:"rgba(255,255,255,0.07)", color:activeChapter===0?"rgba(255,255,255,0.2)":"white", border:`1.5px solid ${activeChapter===0?"rgba(255,255,255,0.1)":t.accent+"66"}`, borderRadius:13, cursor:activeChapter===0?"not-allowed":"pointer" }}>←</button>
+                  <div style={{ flex:1, textAlign:"center", fontSize:16, color:"#a78bfa", fontWeight:700 }}>{activeChapter+1} / 4</div>
+                  <button onClick={handleNextChapter} disabled={!doneTyping.includes(activeChapter)||activeChapter>=pendingRef.current.length-1} style={{ padding:"12px 20px", fontSize:20, fontWeight:700, background:"rgba(255,255,255,0.07)", color:(!doneTyping.includes(activeChapter)||activeChapter>=pendingRef.current.length-1)?"rgba(255,255,255,0.2)":"white", border:`1.5px solid ${(!doneTyping.includes(activeChapter)||activeChapter>=pendingRef.current.length-1)?"rgba(255,255,255,0.1)":t.accent+"66"}`, borderRadius:13, cursor:(!doneTyping.includes(activeChapter)||activeChapter>=pendingRef.current.length-1)?"not-allowed":"pointer" }}>→</button>
+                  <button onClick={restart} style={{ padding:"12px 20px", fontSize:15, fontWeight:800, background:`linear-gradient(135deg,${t.glow},#db2777)`, color:"white", border:"none", borderRadius:13, cursor:"pointer" }}>🔄 New</button>
+                  <button onClick={() => setShowShelf(true)} style={{ padding:"12px 20px", fontSize:15, fontWeight:800, background:"rgba(255,255,255,0.07)", color:"white", border:`1.5px solid ${t.accent}66`, borderRadius:13, cursor:"pointer" }}>📚</button>
+                </div>
+
+                {allDone && (
+                  <div style={{ background:"rgba(255,255,255,0.04)", borderRadius:16, padding:"20px 24px", border:`1.5px solid ${t.accent}33`, textAlign:"center", flexShrink:0, animation:"popIn .6s cubic-bezier(0.34,1.56,0.64,1)" }}>
+                    {sticker
+                      ? <div><div style={{ fontSize:72, lineHeight:1, filter:"drop-shadow(0 0 20px gold)" }}>{sticker}</div><div style={{ color:"#6ee7b7", fontWeight:800, fontSize:18, marginTop:8 }}>Story saved! 🎉</div></div>
+                      : <>
+                          <p style={{ color:"#c4b5fd", fontSize:16, margin:"0 0 4px", fontWeight:700 }}>Rate your story!</p>
+                          <StarRating value={rating} onChange={setRating}/>
+                          {!alreadySaved
+                            ? <button onClick={handleSave} style={{ marginTop:8, padding:"14px 36px", fontSize:16, fontWeight:800, background:"linear-gradient(135deg,#059669,#0ea5e9)", color:"white", border:"none", borderRadius:13, cursor:"pointer" }}>{justSaved?"✓ Saved!":"💾 Save to Shelf"}</button>
+                            : <div style={{ color:"#6ee7b7", fontSize:14, fontWeight:700, marginTop:8 }}>✓ Already on your shelf!</div>}
+                        </>}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+  </script>
+</body>
+</html>
